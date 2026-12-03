@@ -96,7 +96,7 @@ function filterSections() {
   })
 
   noResults.hidden = visible !== 0
-  searchFeedback.textContent = query ? `${visible} ${visible === 1 ? 'section' : 'sections'} matching your search` : 'Browse the complete field guide'
+  searchFeedback.textContent = query ? `${visible} ${visible === 1 ? 'section' : 'sections'} matching your search` : 'Search the contents or use /'
 
   document.querySelectorAll('.nav-group').forEach(group => {
     let next = group.nextElementSibling
@@ -108,8 +108,8 @@ function filterSections() {
     group.hidden = !groupVisible
   })
 
+  activeId = ''
   if (query && visible) {
-    activeId = ''
     visibleSections()[0].scrollIntoView({ behavior: 'auto', block: 'start' })
   }
   requestScrollUpdate()
@@ -120,7 +120,7 @@ search.addEventListener('keydown', event => {
   if (event.key === 'Enter') {
     const first = visibleSections()[0]
     if (first) {
-      first.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      first.scrollIntoView({ behavior: 'auto', block: 'start' })
       if (window.innerWidth <= 980) closeMenu()
       else search.blur()
     }
@@ -148,7 +148,16 @@ document.addEventListener('keydown', event => {
 
 function updateActiveSection() {
   const matches = visibleSections()
-  if (!matches.length) return
+  if (!matches.length) {
+    currentIndex.textContent = '00'
+    currentSectionTitle.textContent = 'No matching sections'
+    railMeter.style.width = '0%'
+    for (const link of [previousLink, nextLink]) {
+      link.setAttribute('aria-disabled', 'true')
+      link.tabIndex = -1
+    }
+    return
+  }
   let active = matches[0]
   const position = Math.min(200, window.innerHeight * .35)
   for (const section of matches) {
@@ -167,12 +176,15 @@ function updateActiveSection() {
   currentIndex.textContent = String(index + 1).padStart(2, '0')
   currentSectionTitle.textContent = active.querySelector('h1, h2').textContent
   railMeter.style.width = `${Math.round((index + 1) / totalCount * 100)}%`
-  const previous = sections[index - 1]
-  const next = sections[index + 1]
+  const visibleIndex = matches.indexOf(active)
+  const previous = matches[visibleIndex - 1]
+  const next = matches[visibleIndex + 1]
   previousLink.href = previous ? `#${previous.id}` : '#overview'
   nextLink.href = next ? `#${next.id}` : '#references'
   previousLink.setAttribute('aria-disabled', String(!previous))
   nextLink.setAttribute('aria-disabled', String(!next))
+  previousLink.tabIndex = previous ? 0 : -1
+  nextLink.tabIndex = next ? 0 : -1
 }
 
 function updateScroll() {
@@ -193,7 +205,7 @@ function requestScrollUpdate() {
 
 window.addEventListener('scroll', requestScrollUpdate, { passive: true })
 window.addEventListener('hashchange', requestScrollUpdate)
-backTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }))
+backTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'auto' }))
 
 async function copyText(value) {
   if (navigator.clipboard && window.isSecureContext) {
