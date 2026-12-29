@@ -4,13 +4,17 @@ This is a plain static documentation site for Android hardware backed security, 
 
 ## Files
 
-index.html contains the documentation.
+index.html is the built page. assets contains the fingerprinted styles, scripts, fonts, and images. vercel.json contains the small Vercel configuration. These are the only files Vercel serves.
 
-styles.css contains the complete design.
+source contains what the page is built from. It is excluded from deployment by .vercelignore.
 
-app.js contains search, navigation, and mobile menu behavior.
-
-vercel.json contains the small Vercel configuration.
+* source/content.html contains the documentation text.
+* source/styles.css contains the design.
+* source/app.js contains navigation, search, preferences, sequence stepping, and copying.
+* source/scene/scene.js contains the 3D scene. One canvas is shared by the opening, the chapter headers and the footer. It loads after the page and falls back to still images without WebGL or with reduced motion.
+* source/scene/life.js contains the birds, key fish, cables, bubbles and splashes in that scene.
+* source/build.py assembles index.html and fingerprints every asset.
+* source/check.py confirms the built text matches content.html character for character and that no link is broken. The working figures added in build.py are left out of that comparison.
 
 ## Deploy with Vercel CLI
 
@@ -26,8 +30,14 @@ Create a repository, upload these files, import the repository in Vercel, select
 
 ## Edit content
 
-Open index.html and search for the section heading you want to change. Each topic is inside a section with an id. Add another section using the same structure and add a matching link in the sidebar navigation.
+Open source/content.html and search for the section heading you want to change. Each topic is inside a section with an id. Add another section using the same structure and add a matching link in the sidebar navigation in that file. Then rebuild. Building needs Node and Python 3.
+
+```text
+cd source
+npm install
+npm run build
+```
 
 ## Deployment integrity
 
-Deploy all files in this folder together. The website loads fingerprinted copies of the stylesheet and JavaScript so browsers do not reuse old files after a redesign. Do not deploy index.html by itself. If you edit styles.css or app.js, update the matching fingerprinted asset and its filename reference in index.html before publishing.
+Deploy index.html and assets together. The build renames any asset whose contents change, so browsers never reuse an old file.

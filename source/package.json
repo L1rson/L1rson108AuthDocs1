@@ -1,0 +1,12 @@
+{
+  "name": "l1rson108-auth-docs-source",
+  "private": true,
+  "scripts": {
+    "scene": "esbuild scene/scene.js --bundle --minify --format=esm --target=es2022 --legal-comments=eof --outfile=scene.bundle.js --log-level=warning",
+    "build": "npm run scene && python3 build.py && python3 check.py ../index.html"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "three": "0.188.0"
+  }
+}
