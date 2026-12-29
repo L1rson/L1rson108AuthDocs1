@@ -13,6 +13,9 @@ source contains what the page is built from. It is excluded from deployment by .
 * source/app.js contains navigation, search, preferences, sequence stepping, and copying.
 * source/scene/scene.js contains the 3D scene. One canvas is shared by the opening, the chapter headers and the footer. It loads after the page and falls back to still images without WebGL or with reduced motion.
 * source/scene/life.js contains the birds, key fish, cables, bubbles and splashes in that scene.
+* source/scene/place.js contains the shore, masts, mist, lanterns, sunken boards and lettering.
+* source/scene/lens.js contains the bloom, focus, colour grade and grain, with lower steps for slower machines.
+* source/sound.js generates the optional sound. It is off by default and only downloaded when switched on.
 * source/build.py assembles index.html and fingerprints every asset.
 * source/check.py confirms the built text matches content.html character for character and that no link is broken. The working figures added in build.py are left out of that comparison.
 

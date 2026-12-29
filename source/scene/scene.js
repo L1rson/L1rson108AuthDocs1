@@ -8,6 +8,8 @@ import {
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { noise, sky, caustic } from './world.glsl.js'
 import { createBirds, createKeyFish, createKelp, createParts, createBubbles, createSplash } from './life.js'
+import { createLens } from './lens.js'
+import { lettering, decal, createShore, createMasts, createMist, createLanterns, createReef } from './place.js'
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t) }
@@ -79,7 +81,7 @@ function visorGeometry(a, b, c, bend, front = .42) {
 
 export function createScene(canvas, opts = {}) {
   const small = opts.small ?? false
-  const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: !!opts.still })
+  const renderer = new WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!opts.still })
   renderer.toneMapping = NeutralToneMapping
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = PCFShadowMap
@@ -91,7 +93,8 @@ export function createScene(canvas, opts = {}) {
   const RIPPLES = small ? 5 : 9, ripples = { value: Array.from({ length: RIPPLES }, () => new Vector4(0, 0, -99, 0)) }
   const fog = scene.fog = new FogExp2(0xe9b79c, .01)
   const fogAir = new Color(.8, .4, .27), fogSea = new Color(.036, .05, .035)
-  const rand = seeded(108)
+  const rand = seeded(108), rand2 = seeded(1080)
+  const lens = createLens(renderer, time); if (small) lens.quality = 1
 
   // ---------- sky ----------
   const skyMat = new ShaderMaterial({
@@ -134,7 +137,7 @@ export function createScene(canvas, opts = {}) {
     uniforms: { fogColor: { value: fogAir }, clipY: { value: -1e3 }, night },
     vertexShader: `varying vec3 w; varying vec3 nrm; void main(){ vec4 q=modelMatrix*vec4(position,1.); w=q.xyz; nrm=normal; gl_Position=projectionMatrix*viewMatrix*q; }`,
     fragmentShader: `${noise}${sky} uniform vec3 fogColor; uniform float clipY; varying vec3 w; varying vec3 nrm;
-      void main(){ if(w.y<clipY) discard; vec3 n=normalize(nrm);
+      void main(){ if(w.y<clipY) discard; if(abs(w.x-63.9)<1.1&&w.z<-3.9&&w.z>-19.) discard; vec3 n=normalize(nrm);
         float l=clamp(dot(n,normalize(vec3(-.5,.55,-.1))),0.,1.);
         float g=fbm(w.xz*vec2(3.,1.3))*.5+hash(floor(w.xz*26.))*.32;
         vec3 c=mix(vec3(.16,.035,.022),vec3(.70,.24,.13),l*.75+g*.4);
@@ -208,7 +211,7 @@ export function createScene(canvas, opts = {}) {
         p.xz+=lean*h*h*tall; p.y=h*tall*(1.-.18*dot(lean,lean)); p+=seat.xyz; w=p; far=dist;
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
     fragmentShader: `${noise}${sky} varying float v; varying float k; varying float far; varying vec3 w; varying float patchy;
-      void main(){ vec3 root=vec3(.11,.024,.017), body=mix(vec3(.42,.075,.04),vec3(.60,.15,.075),patchy), tip=mix(vec3(.90,.36,.20),vec3(.98,.62,.42),k);
+      void main(){ if(abs(w.x-63.9)<1.1&&w.z<-3.9&&w.z>-19.) discard; vec3 root=vec3(.11,.024,.017), body=mix(vec3(.42,.075,.04),vec3(.60,.15,.075),patchy), tip=mix(vec3(.90,.36,.20),vec3(.98,.62,.42),k);
         vec3 c=mix(root,body,smoothstep(0.,.55,v)); c=mix(c,tip,smoothstep(.42,1.,v)*(.25+.75*patchy)); c*=.8+.3*k; c*=mix(vec3(1.),vec3(.12,.12,.13),night);
         float f=1.-exp(-pow(far*.0175,2.)); vec3 d=normalize(w-cameraPosition); c=mix(c,skyColor(vec3(d.x,.04,d.z)),f);
         gl_FragColor=vec4(c,1.);
@@ -259,6 +262,20 @@ export function createScene(canvas, opts = {}) {
   const water = new Mesh(new PlaneGeometry(700, 500), waterMat); water.rotation.x = -Math.PI / 2; water.position.set(27, 0, -60); scene.add(water)
 
   // ---------- materials ----------
+  // Fine wear: handled plastic, brushed metal and cast edges, computed in object space so nothing repeats.
+  const grainV = 'varying vec3 vOp;', grainF = `varying vec3 vOp;
+    float h3(vec3 p){ p=fract(p*vec3(.1031,.1030,.0973)); p+=dot(p,p.yxz+33.33); return fract((p.x+p.y)*p.z); }
+    float n3(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }`
+  const wear = (s, scale, bump, streak) => {
+    if (small) return
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + grainV).replace('#include <begin_vertex>', '#include <begin_vertex>\nvOp=position;\n#ifdef USE_INSTANCING\nvOp+=instanceMatrix[3].xyz*.7;\n#endif')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + grainF)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        { float a=n3(vOp*${(scale * 2.2).toFixed(1)}), b=n3(vOp*vec3(${(scale * 1.5).toFixed(1)},${(scale * (streak ? 26 : 9)).toFixed(1)},${(scale * 9).toFixed(1)})); roughnessFactor=clamp(roughnessFactor*(.72+.5*a+.22*b),.03,1.); diffuseColor.rgb*=.9+.17*n3(vOp*${(scale * .8).toFixed(1)}); }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        { vec3 q=vOp*${(scale * 11).toFixed(1)}; float far=1./(1.+length(vViewPosition)*.12); normal=normalize(normal+(vec3(n3(q),n3(q+17.),n3(q+31.))-.5)*${bump.toFixed(3)}*far); }`)
+  }
+  const fine = (m, scale = 3, bump = .1, streak = false) => { m.onBeforeCompile = s => wear(s, scale, bump, streak); m.customProgramCacheKey = () => `fine${scale}${bump}${streak}`; return m }
   const wet = (m, motion = '', glow = '') => { // caustics on anything below the surface
     m.onBeforeCompile = s => {
       s.uniforms.uTime = time; s.uniforms.uSub = submerged
@@ -273,14 +290,15 @@ export function createScene(canvas, opts = {}) {
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${caustic} uniform float uTime,uSub; varying vec3 vWp; varying vec3 vWn; varying float vId;`)
         .replace('#include <opaque_fragment>', `${glow}\noutgoingLight+=diffuseColor.rgb*vec3(1.,.86,.66)*caustic(vWp.xz*1.15,uTime)*max(vWn.y,0.)*uSub*1.1;\n#include <opaque_fragment>`)
     }
-    m.customProgramCacheKey = () => motion + glow
+    const before = m.onBeforeCompile; m.onBeforeCompile = s => { before(s); wear(s, 2.4, m.metalness > .8 ? .07 : .16, m.metalness > .8) }
+    m.customProgramCacheKey = () => motion + glow + (m.metalness > .8)
     return m
   }
-  const bone = new MeshPhysicalMaterial({ color: 0xeee5d6, roughness: .34, clearcoat: .6, clearcoatRoughness: .2 })
+  const bone = fine(new MeshPhysicalMaterial({ color: 0xeee5d6, roughness: .34, clearcoat: .6, clearcoatRoughness: .2 }), 4, .05)
   const glassBlack = new MeshPhysicalMaterial({ color: 0x0c0d0a, roughness: .09, clearcoat: 1, clearcoatRoughness: .03, envMapIntensity: 1.25 })
-  const foam = new MeshStandardMaterial({ color: 0x1d1f1a, roughness: .96 })
-  const strapMat = new MeshStandardMaterial({ color: 0xa02e23, roughness: .78 })
-  const terracotta = new MeshPhysicalMaterial({ color: 0xa02e23, roughness: .42, clearcoat: .35, clearcoatRoughness: .3 })
+  const foam = fine(new MeshStandardMaterial({ color: 0x1d1f1a, roughness: .96 }), 9, .5)
+  const strapMat = fine(new MeshStandardMaterial({ color: 0xa02e23, roughness: .78 }), 14, .55)
+  const terracotta = fine(new MeshPhysicalMaterial({ color: 0xa02e23, roughness: .42, clearcoat: .35, clearcoatRoughness: .3 }), 4, .07)
   const gold = wet(new MeshStandardMaterial({ color: 0xe8a26c, metalness: 1, roughness: .27 }))
   const olive = wet(new MeshStandardMaterial({ color: 0x4a5142, roughness: .55, metalness: .25 }))
   const oliveDark = wet(new MeshStandardMaterial({ color: 0x2b3027, roughness: .5, metalness: .35 }))
@@ -334,6 +352,8 @@ export function createScene(canvas, opts = {}) {
     add(layer.shell, visorGeometry(1.31, .59, .5, .15), foam, 0, .005, .035)
     for (let i = 0; i < 9; i++) add(layer.shell, box(.05, .035, .3, .012), foam, -.32 + i * .08, .69, .02)
     add(layer.shell, box(.2, .05, .1, .02), terracotta, .62, .665, .08)
+    const brand = decal('L1rson108', .62, { size: 150, w: 1024, h: 256, color: '#8f8574', font: 'Georgia, serif', weight: 700, spacing: '-6px' }); brand.position.set(0, .7, .1); brand.rotation.x = -Math.PI / 2 + .22; layer.shell.add(brand)
+    for (const [x, y] of [[-1.05, .36], [1.05, .36], [-1.05, -.36], [1.05, -.36]]) { const z = .56 - .15 * x * x; const sc = add(layer.frame, new CylinderGeometry(.045, .045, .03, 6), gold, x, y, z - .2); sc.rotation.x = Math.PI / 2 }
     const pad = add(layer.pad, visorGeometry(1.18, .58, .3, .12), foam, 0, 0, -.5); pad.scale.set(1, 1, 1.1)
     for (const s of [-1, 1]) {
       const arm = add(layer.strap, box(.13, .3, 1.15, .06), bone, s * 1.36, .02, -.82); arm.rotation.y = s * .07
@@ -355,10 +375,26 @@ export function createScene(canvas, opts = {}) {
     const m = strapMat.clone(); m.side = DoubleSide
     add(layer.strap, strap(u => { const a = Math.PI * u; return { p: new Vector3(Math.cos(a) * 1.4, .02 - Math.sin(a) * .1, -1.2 - Math.sin(a) * 1.75), up: new Vector3(0, 1, 0) } }, .17, .035), m)
     add(layer.strap, strap(u => { const a = Math.PI * u; return { p: new Vector3(0, .5 + Math.sin(a) * 1.0 - u * .5, -.35 - (1 - Math.cos(a)) * 1.28), up: new Vector3(1, 0, 0) } }, .14, .03), m)
+    for (const s of [-1, 1]) { const tag = decal(s > 0 ? 'Android / Quest' : 'VR', .5, { size: 120, color: '#8f8574' }); tag.position.set(s * 1.435, .02, -.36); tag.rotation.y = s * Math.PI / 2; layer.strap.add(tag) }
     for (let i = 0; i < 16; i++) { const a = Math.PI * (.08 + i / 16 * .84); const t = add(layer.strap, box(.2, .012, .03, .004), bone, 0, .5 + Math.sin(a) * 1.0 - a / Math.PI * .5 + .034, -.35 - (1 - Math.cos(a)) * 1.28); t.rotation.x = -(Math.PI / 2 - a) }
   }
   const spread = { cams: 3.9, face: 3.0, frame: 2.15, board: 1.4, optics: .72, shell: 0, pad: -.6, strap: -1.05 }
-  function openHeadset(o) { for (const k in spread) { layer[k].position.z = spread[k] * o; layer[k].rotation.z = o * spread[k] * .03 } layer.cams.position.y = o * .16; layer.board.position.y = -o * .05 }
+  // flat cables stay attached and pay out as the layers separate
+  const ribbons = []
+  for (const [x, y, w, a, b, c] of [[-.72, -.3, .15, 'board', 'cams', 0xb8402f], [.72, -.3, .15, 'board', 'cams', 0xe8a26c], [-.2, .37, .2, 'board', 'shell', 0xe8a26c], [.45, .36, .12, 'board', 'shell', 0xb8402f], [0, -.12, .26, 'frame', 'board', 0x5b6452]]) {
+    const N = 22, g = new PlaneGeometry(w, 1, 6, N), m = new Mesh(g, new MeshStandardMaterial({ color: c, roughness: .4, metalness: .25, side: DoubleSide, map: ribbonMap() })); m.castShadow = true; m.frustumCulled = false; headset.add(m); ribbons.push({ m, x, y, w, a, b, N })
+  }
+  function ribbonMap() { const c = document.createElement('canvas'); c.width = 64; c.height = 4; const x = c.getContext('2d'); for (let i = 0; i < 64; i++) { x.fillStyle = i % 8 < 5 ? '#fff' : '#8a7f70'; x.fillRect(i, 0, 1, 4) } const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; return t }
+  function layRibbons(o) {
+    for (const r of ribbons) {
+      r.m.visible = o > .04; if (o <= .04) continue
+      const z0 = layer[r.a].position.z + .16, z1 = layer[r.b].position.z + (r.b === 'cams' ? .3 : .12), p = r.m.geometry.attributes.position, len = Math.abs(z1 - z0), slack = .1 + .16 * Math.sin(Math.min(1, o * 1.5) * Math.PI)
+      for (let i = 0; i <= r.N; i++) { const u = i / r.N, e = u * u * (3 - 2 * u), z = z0 + (z1 - z0) * u, y = r.y - Math.sin(u * Math.PI) * slack * Math.min(1, len) + Math.sin(u * Math.PI * 3 + time.value * 1.6 + r.x) * .025 * o; for (let k = 0; k <= 6; k++) p.setXYZ(i * 7 + k, r.x + (k / 6 - .5) * r.w * (1 - .1 * Math.sin(e * Math.PI)), y + (r.y > 0 ? 1 : -1) * .02 * Math.sin(k), z) }
+      p.needsUpdate = true; r.m.geometry.computeVertexNormals()
+    }
+  }
+  function openHeadset(o) { layRibbons(o); openLayers(o) }
+  function openLayers(o) { for (const k in spread) { layer[k].position.z = spread[k] * o; layer[k].rotation.z = o * spread[k] * .03 } layer.cams.position.y = o * .16; layer.board.position.y = -o * .05 }
 
   // The processor that falls out: a small twin of the one on the sea floor.
   const drop = new Group(); scene.add(drop)
@@ -426,6 +462,10 @@ export function createScene(canvas, opts = {}) {
     const core = new Group(); core.position.y = .95; e.add(core); e.userData.core = core; const cubes = []
     for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let l = 0; l < 3; l++) if ((i + j * 2 + l) % 3 !== 1) cubes.push([add(core, box(.24, .24, .24, .03), gold, (i - 1.5) * .3, (l - 1) * .3 - .25, (j - 1.5) * .3), i - 1.5, l - 1, j - 1.5, rand()])
     core.userData.cubes = cubes
+    const flat = (t, w, x, y, z, o) => { const m = decal(t, w, o); m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); return m }
+    g.add(flat('Normal world', 1.7, -2.5, .515, 2.52, { size: 130, color: '#e8a26c', metal: .8, rough: .3 }), flat('Secure world', 1.7, 1.75, .515, 2.52, { size: 130, color: '#e8a26c', metal: .8, rough: .3 }))
+    const front = decal('Trusted Execution Environment', 2.3, { size: 66, h: 128, color: '#ffd9bf' }); front.position.set(0, .56, 1.565); e.add(front)
+    for (const [t, sx] of [['KeyMint', 1], ['Android Keystore', -1]]) { const m = decal(t, 1.9, { size: 120, color: '#ffd9bf' }); m.position.set(sx * 1.565, .56, 0); m.rotation.y = sx * Math.PI / 2; e.add(m) }
   }
 
   // StrongBox: its own hardware, standing apart from the processor.
@@ -451,30 +491,48 @@ export function createScene(canvas, opts = {}) {
       vertexShader: `varying vec2 u; void main(){ u=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
       fragmentShader: `${noise} uniform float time,k; varying vec2 u; void main(){ float s=vnoise(vec2(u.x*26.,time*.5))*.7+.3; float a=pow(1.-u.y,2.2)*s*k*.5; gl_FragColor=vec4(vec3(1.,.6,.34)*a,1.);\n#include <colorspace_fragment>\n }` }))
     beam.position.y = 7; beam.renderOrder = 5; vault.add(beam); vault.userData.beam = beam.material.uniforms.k
+    const names = ['Secure timing', 'Protected storage', 'Random numbers', 'Separate processing', 'Tamper resistance', 'StrongBox']
+    plates.forEach((p, i) => { for (const [a, x, z] of [[0, 0, 1.605], [Math.PI / 2, 1.605, 0], [Math.PI, 0, -1.605], [-Math.PI / 2, -1.605, 0]]) { const m = decal(names[i], 1.25, { size: i === 5 ? 170 : 104, color: i === 5 ? '#ffd9bf' : '#2b3027' }); m.position.set(x + (a === 0 ? .72 : a === Math.PI ? -.72 : 0), .19, z + (a === Math.PI / 2 ? -.72 : a === -Math.PI / 2 ? .72 : 0)); m.rotation.y = a; p.add(m) } })
     vault.userData.plates = plates
   }
 
   // Certificate chain: attested key first, trusted root last.
   const chain = new Group()
   {
-    const cert = (root) => {
-      const c = document.createElement('canvas'); c.width = 512; c.height = 720; const x = c.getContext('2d')
-      x.fillStyle = root ? '#a02e23' : '#f6efe0'; x.fillRect(0, 0, 512, 720)
-      const ink = root ? '#f3cdb6' : '#7d2c23'
-      x.strokeStyle = ink; x.lineWidth = 3; x.strokeRect(30, 30, 452, 660); x.lineWidth = 1.2; x.strokeRect(42, 42, 428, 636)
-      x.lineWidth = 1.1; x.save(); x.translate(256, 236)
-      for (let r = 0; r < 3; r++) for (let k = 0; k < 40; k++) { x.beginPath(); for (let a = 0; a <= 120; a++) { const th = a / 120 * Math.PI * 2, R = 132 - r * 30 + Math.sin(th * (9 + r * 3) + k * .157) * 13; x[a ? 'lineTo' : 'moveTo'](Math.cos(th) * R, Math.sin(th) * R) } x.globalAlpha = .16; x.stroke() }
-      x.globalAlpha = 1; x.beginPath(); x.arc(0, 0, 46, 0, 7); x.fillStyle = ink; x.fill(); x.restore()
-      x.fillStyle = root ? '#d98a72' : '#b9ae9a'
-      for (let i = 0; i < 8; i++) x.fillRect(78, 440 + i * 26, [356, 330, 356, 280, 340, 356, 310, 190][i], 7)
-      const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 8; return t
+    // Everything printed here is a field or term from the documentation.
+    const PRINT = [
+      ['Attested key', ['attestationSecurityLevel', 'keyMintSecurityLevel', 'attestationChallenge', 'attestationApplicationId', 'softwareEnforced', 'hardwareEnforced', 'purpose', 'origin'], '1.3.6.1.4.1.11129.2.1.17'],
+      ['Certificate', ['osVersion', 'osPatchLevel', 'vendorPatchLevel', 'bootPatchLevel', 'rootOfTrust'], 'Signed by the next certificate'],
+      ['Certificate', ['verifiedBootKey', 'deviceLocked', 'verifiedBootState', 'verifiedBootHash'], 'Signed by the next certificate'],
+      ['Trusted root', ['Android attestation root'], 'Verify against the official roots']
+    ]
+    const cert = i => {
+      const root = i === 3, K = small ? 1 : 2, c = document.createElement('canvas'); c.width = 512 * K; c.height = 720 * K; const x = c.getContext('2d'); x.scale(K, K)
+      const g0 = x.createLinearGradient(0, 0, 512, 720); g0.addColorStop(0, root ? '#ad3527' : '#faf4e8'); g0.addColorStop(1, root ? '#8a2419' : '#eadfc9'); x.fillStyle = g0; x.fillRect(0, 0, 512, 720)
+      const ink = root ? '#f3cdb6' : '#7d2c23', soft = root ? '#e39a82' : '#6b5d4d'
+      // engraved ground
+      x.strokeStyle = ink; x.globalAlpha = root ? .12 : .1; x.lineWidth = .8
+      for (let k = 0; k < 46; k++) { x.beginPath(); for (let u = 0; u <= 512; u += 6) { const y = 40 + k * 14.4 + Math.sin(u * .045 + k * .5) * 7 + Math.sin(u * .017 - k * .23) * 9; x[u ? 'lineTo' : 'moveTo'](u, y) } x.stroke() }
+      x.globalAlpha = 1
+      // guilloche border
+      for (let k = 0; k < 3; k++) { x.beginPath(); const N = 900; for (let a = 0; a <= N; a++) { const t = a / N, per = 2 * (440 + 648), d = t * per; let px, py, nx, ny; if (d < 440) { px = 36 + d; py = 36; nx = 0; ny = 1 } else if (d < 1088) { px = 476; py = 36 + d - 440; nx = -1; ny = 0 } else if (d < 1528) { px = 476 - (d - 1088); py = 684; nx = 0; ny = -1 } else { px = 36; py = 684 - (d - 1528); nx = 1; ny = 0 } const w = Math.sin(t * Math.PI * 2 * 82 + k * 2.09) * 7; x[a ? 'lineTo' : 'moveTo'](px + nx * w, py + ny * w) } x.lineWidth = 1; x.globalAlpha = .6; x.stroke() }
+      x.globalAlpha = 1; x.lineWidth = 1.4; x.strokeRect(22, 22, 468, 676); x.strokeRect(50, 50, 412, 620)
+      x.save(); x.translate(256, 236); x.lineWidth = .8
+      for (let q = 0; q < 4; q++) for (let k = 0; k < 44; k++) { x.beginPath(); for (let a = 0; a <= 150; a++) { const th = a / 150 * Math.PI * 2, R = 136 - q * 25 + Math.sin(th * (9 + q * 3) + k * .143) * 13; x[a ? 'lineTo' : 'moveTo'](Math.cos(th) * R, Math.sin(th) * R) } x.globalAlpha = .17; x.stroke() }
+      x.restore(); x.globalAlpha = 1
+      const [title, rows, foot] = PRINT[i]
+      x.fillStyle = ink; x.textBaseline = 'alphabetic'; x.font = '600 38px "Host Grotesk", sans-serif'; if ('letterSpacing' in x) x.letterSpacing = '-1.4px'; x.textAlign = 'center'; x.fillText(title, 256, 432)
+      if ('letterSpacing' in x) x.letterSpacing = '0px'; x.textAlign = 'left'
+      const step = Math.min(27, 176 / rows.length); x.font = `${rows.length > 6 ? 17.5 : 21}px "Commit Mono", monospace`
+      rows.forEach((l, k) => { const y = 470 + k * step; x.fillStyle = soft; if (rows.length === 1) { x.textAlign = 'center'; x.fillText(l, 256, 480); x.textAlign = 'left' } else { x.fillText(l, 78, y); x.globalAlpha = .4; x.fillRect(78, y + 5.5, 356, .8); x.globalAlpha = 1; x.fillRect(426, y - 9, 8, 8) } })
+      x.fillStyle = ink; x.textAlign = 'center'; x.font = '15px "Commit Mono", monospace'; x.fillText(foot, 256, 655)
+      const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 16; return t
     }
-    const paperTex = cert(false), rootTex = cert(true)
+    const faces = PRINT.map((_, i) => wet(new MeshStandardMaterial({ map: cert(i), roughness: .55 })))
     const sheet = g => { const u = g.attributes.uv, p = g.attributes.position; for (let i = 0; i < p.count; i++) u.setXY(i, p.getX(i) / 2.5 + .5, p.getY(i) / 3.5 + .5); return g }
     const geo = sheet(slab(2.5, 3.5, .15, .14, .03))
-    const face = wet(new MeshStandardMaterial({ map: paperTex, roughness: .55 })), rootFace = wet(new MeshStandardMaterial({ map: rootTex, roughness: .5 }))
     const at = [[23.6, -8.7, .8, .42, 1], [26.4, -6.9, -1.3, .24, 1.06], [29.4, -5.0, -3.4, .06, 1.16], [32.6, -2.5, -5.6, -.12, 1.42]]
-    const nodes = at.map(([x, y, z, ry, s], i) => { const g = new Group(); g.position.set(x, y, z); g.rotation.set(-.06, ry, .1); g.scale.setScalar(s); add(g, geo, i === 3 ? rootFace : face); chain.add(g); g.userData.y = y
+    const nodes = at.map(([x, y, z, ry, s], i) => { const g = new Group(); g.position.set(x, y, z); g.rotation.set(-.06, ry, .1); g.scale.setScalar(s); add(g, geo, faces[i]); chain.add(g); g.userData.y = y
       const seal = new Group(); seal.position.set(0, .61, .1); g.add(seal); g.userData.seal = seal
       const disc = add(seal, new CylinderGeometry(.3, .3, .07, 48), i === 3 ? bone : terracotta); disc.rotation.x = Math.PI / 2
       const teeth = new InstancedMesh(box(.05, .06, .06, .01), gold, 28), d = new Object3D()
@@ -516,7 +574,14 @@ export function createScene(canvas, opts = {}) {
     x.fillStyle = '#a02e23'; x.fillRect(0, 0, 1024, 1024); x.translate(512, 512); x.strokeStyle = '#f0bfa4'
     for (let r = 0; r < 5; r++) for (let k = 0; k < 26; k++) { x.beginPath(); for (let a = 0; a <= 360; a++) { const th = a / 180 * Math.PI, R = 440 - r * 66 + Math.sin(th * (12 + r * 5) + k * .242) * (27 - r * 2); x[a ? 'lineTo' : 'moveTo'](Math.cos(th) * R, Math.sin(th) * R) } x.globalAlpha = .34; x.lineWidth = 1.5; x.stroke() }
     x.globalAlpha = 1; x.lineWidth = 7; for (const R of [474, 122]) { x.beginPath(); x.arc(0, 0, R, 0, 7); x.stroke() }
-    const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 8
+    // the claims, set around the rim
+    const around = (str, R, size) => { x.font = `${size}px "Commit Mono", monospace`; x.textAlign = 'center'; x.textBaseline = 'middle'; const n = str.length; for (let i = 0; i < n; i++) { x.save(); x.rotate(i / n * Math.PI * 2); x.translate(0, -R); x.fillText(str[i], 0, 0); x.restore() } }
+    x.fillStyle = '#a02e23'; for (const [R, w] of [[424, 46], [186, 34]]) { x.beginPath(); x.arc(0, 0, R, 0, 7); x.strokeStyle = '#a02e23'; x.lineWidth = w; x.globalAlpha = 1; x.stroke() }
+    x.fillStyle = '#ffdcc6'; around('nonce   timestamp   exp   package_id   package_cert_sha256_digest   app_integrity_state   device_integrity_state   unique_id   ', 424, 25); around('request_details   app_state   device_state   ', 186, 24)
+    x.strokeStyle = '#f0bfa4'; x.lineWidth = 3; for (const R of [450, 398, 206, 166]) { x.beginPath(); x.arc(0, 0, R, 0, 7); x.stroke() }
+    x.lineWidth = 2; for (let k = 0; k < 180; k++) { const a = k / 180 * Math.PI * 2, l = k % 15 ? 8 : 18; x.beginPath(); x.moveTo(Math.cos(a) * 122, Math.sin(a) * 122); x.lineTo(Math.cos(a) * (122 - l), Math.sin(a) * (122 - l)); x.stroke() }
+    x.font = '600 74px "Host Grotesk", sans-serif'; x.fillText('Token', 0, 4)
+    const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 16; t.center.set(.5, .5); t.rotation = Math.PI / 2
     const cap = new MeshPhysicalMaterial({ map: t, roughness: .36, clearcoat: .7, clearcoatRoughness: .18, metalness: .1 })
     const disc = new Mesh(new CylinderGeometry(1, 1, .16, 96), [terracotta, cap, cap]); disc.rotation.x = Math.PI / 2; token.add(disc)
     const rim = new Mesh(new TorusGeometry(1, .075, 20, 120), bone); token.add(rim)
@@ -541,7 +606,17 @@ export function createScene(canvas, opts = {}) {
     for (let i = 0; i < 180; i++) { const c = i % 12, sx = c > 5 ? 1 : -1; d.position.set(sx * 1.82 + (c % 6 - 2.5) * .21, .95 + Math.floor(i / 12) * .4, .92); d.updateMatrix(); lamps.setMatrixAt(i, d.matrix) }
     gate.add(lamps)
     for (let i = 0; i < 4; i++) add(gate, box(3.4 + i * .9, .16, 1 + i * .5, .03), edge, 0, .36 - i * .14, 1.1 + i * .32)
-    const glow = new Mesh(new PlaneGeometry(1.9, 5), new MeshBasicMaterial({ color: 0xffe3cc })); glow.position.set(0, 2.5, -.8); gate.add(glow)
+    const glow = new Mesh(new PlaneGeometry(1.86, 5), new MeshBasicMaterial({ color: 0xffe3cc })); glow.position.set(0, 2.5, -15); gate.add(glow)
+    const hall = new Group(); gate.add(hall)
+    const inner = new MeshStandardMaterial({ color: 0x4a3a30, roughness: .55, metalness: .3, side: DoubleSide })
+    add(hall, box(.12, 5, 14.4, .02), inner, -1.02, 2.4, -7.9); add(hall, box(.12, 5, 14.4, .02), inner, 1.02, 2.4, -7.9); add(hall, box(2.2, .12, 14.4, .02), inner, 0, 5.02, -7.9); add(hall, box(2.2, .1, 14.4, .02), new MeshStandardMaterial({ color: 0x2c2019, roughness: .16, metalness: .5 }), 0, .3, -7.9)
+    const lit = new MeshBasicMaterial({ color: 0xffffff }); lit.color.setRGB(2.4, 1.25, .62)
+    for (let i = 0; i < 9; i++) { const z = -1.5 - i * 1.5; const rib = add(hall, new TorusGeometry(.93, .06, 10, 40, Math.PI), i % 2 ? clay : gold, 0, 4.0, z); for (const sx of [-1, 1]) { add(hall, box(.12, 3.8, .16, .02), i % 2 ? clay : gold, sx * .93, 2.1, z); const l = new Mesh(box(.03, 2.6, .05, .01), lit); l.position.set(sx * .95, 2.2, z - .75); hall.add(l) } const f = new Mesh(box(1.5, .015, .05, .004), lit); f.position.set(0, .36, z); hall.add(f) }
+    gate.userData.lit = lit
+    const words = decal('The server decides what access the client gets.', 5.0, { size: 76, w: 2048, h: 128, color: '#ffc6a4', rough: .3, metal: .3 }); words.position.set(0, 6.95, .915); words.material.emissive = new Color(0xffa070); words.material.emissiveMap = words.material.map; words.material.emissiveIntensity = .9; gate.add(words)
+    for (const [y, h] of [[6.62, .05], [7.24, .05], [.55, .05]]) add(gate, box(5.3, h, .1, .02), clay, 0, y, .92)
+    for (let i = 0; i < 21; i++) { const a = Math.PI * i / 20; const v = add(gate, box(.16, .34, .14, .02), i % 2 ? clay : edge, Math.cos(a) * 1.2, 4 + Math.sin(a) * 1.2, .93); v.rotation.z = a - Math.PI / 2 }
+    for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) { const p = add(gate, box(.2, .5, .2, .03), dark, sx * (1.7 + i * .62), .52 - i * .14, 1.5 + i * .34); const l = new Mesh(box(.13, .2, .13, .02), lit); l.position.set(p.position.x, p.position.y + .33, p.position.z); gate.add(l); add(gate, box(.24, .04, .24, .01), clay, p.position.x, p.position.y + .46, p.position.z) }
     // the leaves part only when the token arrives
     const leaves = []; for (const sx of [-1, 1]) { const l = new Group(); l.position.set(sx * .48, 0, -.15); gate.add(l); add(l, box(.95, 5.1, .16, .03), clay, 0, 2.5, 0); for (let i = 0; i < 9; i++) add(l, box(.72, .3, .05, .02), dark, 0, .7 + i * .46, .09); const h = add(l, new TorusGeometry(.17, .035, 12, 40), gold, -sx * .26, 2.2, .16); h.userData.s = sx; leaves.push(l) }
     gate.userData.leaves = leaves
@@ -561,6 +636,9 @@ export function createScene(canvas, opts = {}) {
   sea.add(createKelp(small ? 130 : 300, rand, FLOOR, time), createParts(rand, FLOOR, { gold, steel, clay, dark: oliveDark }))
   const bubbles = createBubbles(small ? 50 : 110, rand, FLOOR, time); sea.add(bubbles)
   const splash = createSplash(small ? 50 : 110, rand, time); scene.add(splash)
+  const natureU = { time, night, touch }
+  air.add(createShore(rand2, duneHeight, natureU, small), createMasts(natureU), createMist(natureU), createLanterns(rand2, natureU, small))
+  sea.add(createReef(rand2, FLOOR, { olive, dark: oliveDark, gold, steel }, small))
   let ripAt = 0
   function ripple(x, z, k = 1) { ripples.value[ripAt].set(x, z, time.value, k); ripAt = (ripAt + 1) % RIPPLES }
   function splashAt(x, y, z, k = 1) { splash.userData.at.value.set(x, y, z, time.value); ripple(x, z, 1.5 * k) }
@@ -636,13 +714,14 @@ export function createScene(canvas, opts = {}) {
     lastAbove = above
     submerged.value = above ? 0 : 1; night.value = smooth(4, 5, x) * .22 + smooth(3.5, 4, x) * .78
     const dark = !above || night.value > .3
+    if (!W0 && above === api.under) { api.under = !above; opts.onWater?.(!above) }
     if (dark !== api.dark) { api.dark = dark; opts.onSurface?.() }
     const n = night.value
     air.visible = above; sea.visible = !above
     fog.color.copy(above ? fogAir : fogSea); if (above) fog.color.multiplyScalar(1 - n * .9); fog.density = above ? .009 : .034
     scene.environmentIntensity = above ? 1 - n * .62 : .42
     hemi.intensity = above ? .5 - n * .3 : .35; hemi.color.set(above ? 0xf6e6d4 : 0xa9ad8c); hemi.groundColor.set(above ? 0x6b3a28 : 0x10150f)
-    sun.color.set(above ? (n > .5 ? 0xffb48c : 0xffd9bd) : 0xffe2c4); sun.intensity = above ? 2.6 - n * .7 : 3.1
+    sun.color.set(above ? (n > .5 ? 0xffb48c : 0xffd9bd) : 0xffe2c4); sun.intensity = above ? 2.6 - n * .7 : 4
 
     // headset: assembles on arrival, comes apart as you leave
     const far = x > 2, intro = 1 - smooth(0, 2.3, t - introAt), open = far ? 0 : Math.max(intro * .85, smooth(.015, .27, raw))
@@ -671,10 +750,10 @@ export function createScene(canvas, opts = {}) {
     token.rotation.set(0, .42 + Math.sin(t * .45) * .16 + go * Math.PI * 2 - go * .42, 0); token.scale.setScalar(lerp(.86, .52, go))
     token.userData.rings[0].rotation.set(t * .7, t * .32, 0); token.userData.rings[1].rotation.set(-t * .42, .6 + t * .55, 0)
 
-    const door = smooth(4.55, 4.98, x)
+    const door = smooth(4.55, 4.98, x); gate.visible = W0 ? W0.x === 5 : x > 4.1
     gate.userData.leaves.forEach((l, i) => { l.position.x = (i ? 1 : -1) * (.48 + door * .98) })
     gate.userData.ribs.forEach((r, i) => { r.scale.setScalar(1 + .035 * Math.sin(t * 1.6 - i * .7) * door) })
-    gate.userData.shaft.material.uniforms.k.value = door * n; gate.userData.glow.material.color.setRGB(1 + n * .5, .77 + n * .1, .6 - n * .05)
+    gate.userData.shaft.material.uniforms.k.value = door * n; gate.userData.glow.material.color.setRGB(1.5 + n, 1.0 + n * .55, .66 + n * .2); gate.userData.lit.color.setRGB(1.1 + 1.6 * n, .58 + .8 * n, .3 + .36 * n)
 
     if (above) birds.userData.update(t, far)
     else fish.userData.update(t, x)
@@ -731,13 +810,17 @@ export function createScene(canvas, opts = {}) {
   function draw() {
     const v = veil.visible
     if (camera.position.y > 0) { renderMirror(); veil.visible = v }
-    renderer.render(scene, camera)
+    const L = lens.uniforms, above = camera.position.y > 0
+    L.near.value = camera.near; L.far.value = camera.far; L.under.value = above ? 0 : 1; L.night.value = night.value
+    L.focus.value = win ? camera.position.distanceTo(tgt) * .92 : camera.position.distanceTo(tgt) * (above ? .84 : .95)
+    L.dof.value = above ? .55 : .5; L.bloom.value = above ? .26 + night.value * .42 : .55
+    renderer.setRenderTarget(lens.main); renderer.clear(); renderer.render(scene, camera); lens.finish()
   }
 
   function applySize() {
     renderer.setPixelRatio(dpr); renderer.setSize(W, H, false)
     const k = small ? .5 : .6; mirrorRT.setSize(Math.max(2, Math.round(W * dpr * k)), Math.max(2, Math.round(H * dpr * k)))
-    camera.aspect = W / H; lineU.aspect.value = W / H; camera.updateProjectionMatrix()
+    lens.resize(Math.round(W * dpr), Math.round(H * dpr)); camera.aspect = W / H; lineU.aspect.value = W / H; camera.updateProjectionMatrix()
   }
   function resize(w, h, ratio = 1) { frames = 0; W = w; H = h; maxDpr = Math.min(ratio, small ? 1.5 : 1.75); dpr = maxDpr; applySize() }
 
@@ -751,7 +834,7 @@ export function createScene(canvas, opts = {}) {
     update(dt); draw()
     // Trade resolution for frame rate on slower GPUs, and hand over to the still image if that is not enough.
     if (++frames > 20 && real < 400) { slow += ((real > 21 ? 1 : 0) - slow) * .04
-      if (slow > .7) { slow = 0; frames = 0; if (dpr > .75) { dpr = Math.max(.7, dpr * .8); applySize() } else if (real > 60 && opts.onTooSlow) opts.onTooSlow() } }
+      if (slow > .7) { slow = 0; frames = 0; if (lens.quality > 0 && (lens.quality > 1 || dpr <= 1)) lens.quality--; else if (dpr > .75) { dpr = Math.max(.7, dpr * .8); applySize() } else if (real > 60 && opts.onTooSlow) opts.onTooSlow() } }
   }
 
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); api.stop(); opts.onTooSlow && opts.onTooSlow() })
@@ -760,7 +843,7 @@ export function createScene(canvas, opts = {}) {
     resize,
     setProgress(v, jump) { target = v; if (jump) s = v },
     setPaused(v) { paused = v; frames = 0; if (v) pointer.set(0, 0) },
-dark: false,
+dark: false, under: false,
     setPointer(x, y) {
       if (paused) return
       pointer.set(x, y)
@@ -781,9 +864,9 @@ dark: false,
     stop() { running = false; cancelAnimationFrame(raf) },
     still(v, t = 3) { win = null; s = target = v; introAt = -99; time.value = t; update(.016); draw() },
     stillWindow(name, u, t = 5) { win = name; winU = winS = u; time.value = t; update(.016); draw() },
-    get info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, dpr } },
+    get info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, dpr, quality: lens.quality } },
     async ready() { await renderer.compileAsync(scene, camera) },
-    dispose() { api.stop(); renderer.dispose() }
+    dispose() { api.stop(); lens.dispose(); renderer.dispose() }
   }
   return api
 }

@@ -375,9 +375,9 @@ async function loadScene() {
   if (loading || scene.api || root.classList.contains('stills')) return
   loading = true
   try {
-    const { createScene } = await import('@@scene.js@@')
+    const [{ createScene }] = await Promise.all([import('@@scene.js@@'), document.fonts.load('600 20px "Host Grotesk"'), document.fonts.load('20px "Commit Mono"')])
     const small = innerWidth < 800 || (navigator.hardwareConcurrency ?? 8) <= 4
-    const api = createScene(canvas, { small, onTooSlow: useStills, onSurface: () => { if (scene.api) { gauge.classList.toggle('dark', scene.api.dark); track() } } })
+    const api = createScene(canvas, { small, onTooSlow: useStills, onWater: under => sound?.surface(under), onSurface: () => { if (scene.api) { gauge.classList.toggle('dark', scene.api.dark); track() } } })
     api.resize(stage.clientWidth, stage.clientHeight, devicePixelRatio)
     api.setProgress(scene.depth, true); api.prime()
     await api.ready()
@@ -407,7 +407,35 @@ else {
   for (const h of hosts) ro.observe(h)
 }
 
+/* ---------- sound: off until asked for, and only loaded then ---------- */
+const soundButton = $('.sound-toggle'); let sound = null, hearing = false
+soundButton.addEventListener('click', async () => {
+  hearing = !hearing
+  soundButton.setAttribute('aria-pressed', String(hearing)); $('span', soundButton).textContent = hearing ? 'Sound on' : 'Sound off'
+  if (hearing) { sound ??= (await import('@@sound.js@@')).createSound(); if (hearing) { sound.on(); sound.surface(!!scene.api?.under); sound.station(Math.round(scene.depth)) } } else sound?.off()
+})
+document.addEventListener('visibilitychange', () => { if (hearing) document.hidden ? sound?.off() : sound?.on() })
+
 /* ---------- figures ---------- */
+const chime = i => { if (hearing) sound?.tick(i) }
+const press = (el, fn) => { el.addEventListener('click', fn); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn() } }) }
+for (const fig of $$('.fig-layers')) {
+  const layers = $$('.layer', fig), rows = $$('tbody tr', fig.closest('section')), say = $('.fig-say', fig); let at = -1
+  const set = i => { if (i === at) return; at = i; layers.forEach((l, k) => { l.classList.toggle('on', k === i); l.classList.toggle('up', i >= 0 && k > i) }); rows.forEach((r, k) => r.classList.toggle('lit', k === i)); say.textContent = i < 0 ? '' : rows[i].children[1].textContent }
+  layers.forEach((l, i) => { l.addEventListener('pointerenter', () => set(i)); l.addEventListener('focus', () => set(i)); press(l, () => { set(i); chime(i) }) })
+  rows.forEach((r, i) => r.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') set(i) }))
+  fig.addEventListener('run', async () => { for (let i = 0; i < 7 && at === i - 1; i++) { set(i); await wait(430) } if (at === 6) { await wait(500); if (at === 6) set(0) } }, { once: true })
+}
+for (const fig of $$('.fig-life')) {
+  const nodes = $$('.node', fig), heads = $$('h3', fig.closest('section'))
+  nodes.forEach((n, i) => press(n, () => { chime(i); go(heads[i].id, { flash: true }) }))
+  addEventListener('scroll', () => { if (!fig.classList.contains('near') && current?.id !== 'key-lifecycle') return; nodes.forEach((n, i) => n.classList.toggle('on', heads[i] === currentHeading)) }, { passive: true })
+}
+for (const fig of $$('.fig-signals')) {
+  const say = $('.fig-say', fig), text = [...fig.closest('section').querySelectorAll('p')].map(p => p.textContent).find(t => t.startsWith('If account proof fails')).split('. '), lines = { identity: text[0], app: text[1], device: text[2] }
+  const show = () => { const bad = $$('button[data-k][aria-pressed="true"]', fig).map(b => b.dataset.k); $$('.feed', fig).forEach(f => f.classList.toggle('bad', bad.includes(f.dataset.k))); fig.classList.toggle('shut', bad.length > 0); say.textContent = bad.map(k => lines[k] + '.').join(' ') }
+  fig.addEventListener('click', e => { const b = e.target.closest('button[data-k]'); if (!b) return; b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); chime(b.getAttribute('aria-pressed') === 'true' ? 0 : 4); show() })
+}
 const wait = ms => new Promise(f => setTimeout(f, reduced.matches ? 0 : ms))
 for (const fig of $$('.fig-chain')) {
   const go = $('.fig-go', fig), say = $('.fig-say', fig), certs = $$('.cert', fig), links = $$('.link', fig)
@@ -418,7 +446,7 @@ for (const fig of $$('.fig-chain')) {
     for (const el of [...certs, ...links]) el.classList.remove('ok', 'busy')
     const mark = i => { checks.forEach((c, k) => c.classList.toggle('checking', k === i)); say.textContent = checks[i] ? $('strong', checks[i]).textContent : '' }
     mark(0)
-    for (let i = 0; i < 4; i++) { certs[i].classList.add('busy'); await wait(640); if (!on()) return; certs[i].classList.add('ok'); links[i]?.classList.add('ok'); if (i === 3) mark(1) }
+    for (let i = 0; i < 4; i++) { certs[i].classList.add('busy'); await wait(640); if (!on()) return; certs[i].classList.add('ok'); chime(i); links[i]?.classList.add('ok'); if (i === 3) mark(1) }
     for (let i = 2; i < checks.length; i++) { await wait(950); if (!on()) return; mark(i) }
     await wait(1400); if (on()) { mark(-1); go.textContent = 'Run again' }
   }
@@ -452,7 +480,7 @@ if (!reduced.matches) {
   const once = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { e.target.classList.add('seen'); once.unobserve(e.target) } })
   for (const el of $$('.chapter h2, .chapter-title, .detail-list, .mistake-list, .reference-list')) once.observe(el)
   const play = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting && !scene.paused) { e.target.dispatchEvent(new Event('run')); play.unobserve(e.target) } }, { threshold: .6 })
-  for (const el of $$('.lanes, .fig-chain')) play.observe(el)
+  for (const el of $$('.lanes, .fig-chain, .fig-layers')) play.observe(el)
 }
 const near = new IntersectionObserver(es => { for (const e of es) e.target.classList.toggle('near', e.isIntersecting) })
 for (const el of $$('.fig, .architecture-strip')) near.observe(el)
@@ -462,7 +490,7 @@ let pending = false
 function onScroll() {
   if (pending) return
   pending = true
-  requestAnimationFrame(() => { pending = false; readDepth(); if (scrollY < overview.offsetHeight + innerHeight) { paintCopy(); scene.api?.setProgress(scene.depth); gauge.style.setProperty('--d', scene.depth.toFixed(3)); if (!scene.api) gauge.classList.toggle('dark', scene.depth > .3) } if (scene.host?.dataset.window) scene.api?.setWindow(hostProgress(scene.host)); track() })
+  requestAnimationFrame(() => { pending = false; readDepth(); if (scrollY < overview.offsetHeight + innerHeight) { paintCopy(); scene.api?.setProgress(scene.depth); if (hearing) sound?.station(Math.round(scene.depth)); gauge.style.setProperty('--d', scene.depth.toFixed(3)); if (!scene.api) gauge.classList.toggle('dark', scene.depth > .3) } if (scene.host?.dataset.window) scene.api?.setWindow(hostProgress(scene.host)); track() })
 }
 addEventListener('scroll', onScroll, { passive: true })
 addEventListener('resize', () => { if (tops.length) measure(); onScroll() })

@@ -16,7 +16,7 @@ def grab(path,start,end,skip=()):
     # source has one unclosed <p>; close it for the stack parser
     b=s[s.index(start):s.index(end)].replace('after the user proof is validated.\n<h3','after the user proof is validated.</p>\n<h3')
     p=P(); p.feed(b); return re.sub(r'\s+','',''.join(p.o))
-a=grab(HERE/'content.html','<article','</article>'); b=grab(sys.argv[1],'<main','</main>',('anchor','track','lane-head','chapter-nav','chapter-title','motion-toggle','stage','fig','gauge'))
+a=grab(HERE/'content.html','<article','</article>'); b=grab(sys.argv[1],'<main','</main>',('anchor','track','lane-head','chapter-nav','chapter-title','motion-toggle','stage','fig','gauge','sound-toggle'))
 a=a.replace('Nomatchingdocumentationfound.','')
 print('characters',len(a),len(b),'IDENTICAL' if a==b else 'DIFFERENT')
 if a!=b:

@@ -95,6 +95,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 .intro-links a span { transition: transform .3s var(--ease); }
 .intro-links a:hover span { transform: translateY(3px); }
 .scene-copy { position: relative; width: min(33vw, 480px); color: #f8f6f0; }
+.scene-step:is([data-step='4'], [data-step='5']) .scene-copy::before { content: ''; position: absolute; z-index: -1; inset: -80px -120px -90px; background: radial-gradient(closest-side, #160d0ab8 30%, #160d0a00); }
 .scene-step:is([data-step='1'], [data-step='2'], [data-step='3']) .scene-copy::before { content: ''; position: absolute; z-index: -1; inset: -90px -110px; background: radial-gradient(closest-side, #20251ee6 30%, #20251e00); }
 .scene-step[data-side='right'] { justify-content: flex-end; }
 .overview .foundation-heading { font-size: 18px; line-height: 1.3; font-weight: 400; letter-spacing: -.01em; margin: 0 0 30px; color: #f4b89d; }
@@ -409,6 +410,41 @@ h2.seen { animation: rise-line .7s var(--ease); }
 @keyframes login { 0%, 8% { left: 2px; opacity: 1; } 25%, 33% { left: calc(25% + 2px); } 50%, 58% { left: calc(50% + 2px); } 75%, 92% { left: calc(75% + 2px); opacity: 1; } 100% { left: calc(75% + 2px); opacity: 0; } }
 @media (max-width: 860px) { .architecture-strip::before { display: none; } }
 @media (max-width: 640px) { .fig { padding: 18px 16px; } .fig-bar { flex-wrap: wrap; gap: 12px; } .fig text { font-size: 25px; } .fig-boot .stage-3 text { display: none; } .gauge { display: none; } }
+/* sound */
+.motion-rail { gap: 8px; }
+.sound-toggle { position: sticky; bottom: 20px; pointer-events: auto; display: none; align-items: center; gap: 9px; height: 38px; padding: 0 14px; border-radius: 10px; background: #f8f6f0cc; color: #232521; font-size: 14px; }
+.live .sound-toggle { display: flex; } .sound-toggle:hover { background: #f8f6f0; }
+.sound-toggle svg { width: 26px; height: 16px; overflow: hidden; } .sound-toggle path { transform: scaleY(.12); transform-origin: 0 8px; transition: transform .5s var(--ease); }
+.sound-toggle[aria-pressed='true'] path { animation: hear 1.1s linear infinite; }
+@keyframes hear { from { transform: translateX(0) scaleY(.9); } to { transform: translateX(-12px) scaleY(.9); } }
+/* layers */
+.fig-layers .layer, .fig-life .node { cursor: pointer; outline: none; }
+.fig-layers :is(.top, .left, .right) { stroke: var(--lift); stroke-width: 1.2; transition: fill .3s; }
+.fig-layers .top { fill: color-mix(in srgb, var(--soft) calc(16% + var(--i) * 3%), var(--bg)); } .fig-layers .left { fill: color-mix(in srgb, var(--soft) 52%, var(--bg)); } .fig-layers .right { fill: color-mix(in srgb, var(--soft) 72%, var(--bg)); }
+.fig-layers .etch { stroke: var(--soft); stroke-width: 1.6; transition: stroke .3s; }
+.fig-layers .tile > * { transition: transform .5s var(--ease), fill .3s, stroke .3s; }
+.fig-layers .lead { stroke: var(--rule); stroke-width: 1.5; transition: stroke .3s; }
+.fig-layers text { font-size: 17px; font-weight: 500; transition: fill .2s; }
+.layer.on .top { fill: #cf5040; } .layer.on .left { fill: #a02e23; } .layer.on .right { fill: #7d2119; } .layer.on .etch { stroke: #ffe3d3; } .layer.on .lead { stroke: var(--accent); } .layer.on text { fill: var(--accent); }
+.layer.on .tile > * { transform: translateX(26px); } .layer.up .tile > * { transform: translateY(-26px); }
+.layer:focus-visible text, .node:focus-visible text { text-decoration: underline; }
+.fig-layers .fig-say { padding-top: 6px; color: var(--ink); min-height: 2.8em; }
+tr.lit > * { background: color-mix(in srgb, var(--accent) 11%, transparent); }
+#security-layers tbody tr > *, #key-lifecycle h3 { transition: background-color .25s; }
+/* lifecycle */
+.orbit { stroke: var(--rule); stroke-width: 2; stroke-dasharray: 2 8; } .orbit-run { stroke: var(--accent); stroke-width: 4; stroke-dasharray: 5 95; animation: signal 9s linear infinite reverse; }
+.node circle { fill: var(--bg); stroke: var(--soft); stroke-width: 2; transition: fill .25s, stroke .25s, r .3s; } .node .pip { fill: var(--soft); stroke: none; } .node text { font-size: 17px; }
+.node:hover circle:first-child, .node.on circle:first-child { stroke: var(--accent); fill: var(--accent); } .node:hover .pip, .node.on .pip { fill: var(--bg); } .node.on text { fill: var(--accent); font-weight: 600; }
+.key-in { fill: color-mix(in srgb, var(--accent) 88%, var(--bg)); stroke: none; animation: tilt 5s ease-in-out infinite alternate; } .key-in .eye { fill: var(--lift); } @keyframes tilt { from { transform: rotate(-9deg); } to { transform: rotate(7deg) translateY(-6px); } }
+/* three separate checks, one decision */
+.feed rect { fill: var(--bg); stroke: var(--rule); stroke-width: 2; transition: stroke .3s; } .feed text { font-size: 17px; fill: var(--ink); }
+.pipe { stroke: var(--rule); stroke-width: 3; } .flow-run { stroke: var(--good); stroke-width: 4; stroke-dasharray: 12 38; animation: signal 1.8s linear infinite; }
+.feed.bad rect { stroke: var(--bad); } .feed.bad .flow-run { stroke: var(--bad); stroke-dasharray: 3 5; animation: none; } .feed.bad text { fill: var(--bad); }
+.session .frame { fill: var(--ink); stroke: none; } .session text { fill: var(--bg); font-size: 18px; } .session .arch { fill: #f2b48a; stroke: none; }
+.door-l, .door-r { fill: #a02e23; stroke: #7d2119; stroke-width: 1.5; transform-box: fill-box; transition: transform .7s var(--ease); } .door-l { transform-origin: 0 50%; transform: scaleX(.12); } .door-r { transform-origin: 100% 50%; transform: scaleX(.12); }
+.fig-signals.shut :is(.door-l, .door-r) { transform: none; }
+.fig-signals .states button { font-family: var(--sans); } .fig-signals .fig-say { margin-top: 14px; color: var(--ink); min-height: 1.5em; }
+@media (max-width: 640px) { .fig-layers svg { width: calc(100% + 30px); margin-left: -30px; } .fig-layers text { font-size: 20px; } .fig-life text, .fig-life .node text { font-size: 25px; } .feed text { font-size: 21px; } .motion-rail { flex-direction: row; } }
 /* loops run only on screen, and stop with the motion switch */
 .fig:not(.near) *, .architecture-strip:not(.near)::before, .motion-off :is(.fig *, .architecture-strip::before) { animation-play-state: paused !important; }
 
@@ -483,7 +519,7 @@ dialog.contents { width: min(460px, 100vw); height: 100dvh; max-height: none; ma
   .scene-step[data-step='0']::before { content: ''; position: absolute; z-index: -1; inset: 42% 0 -12vh; background: linear-gradient(#e3bfa900, #e0bca6eb 26%, #dcbba6f2 72%, #dcbba600); }
   .scene-copy, .scene-copy.rule { width: min(100%, 560px); }
   .overview .foundation-heading { margin-bottom: 14px; }
-  .motion-toggle { bottom: 12px; }
+  .motion-toggle, .motion-rail .sound-toggle { bottom: 12px; }
 }
 @media (max-width: 640px) {
   :root { --head: 66px; --gutter: 18px; }
